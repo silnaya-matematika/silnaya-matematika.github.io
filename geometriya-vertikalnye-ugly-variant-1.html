@@ -340,7 +340,7 @@ function parseMono(s) {
   return o ? "m:" + o.coef[0] + "/" + o.coef[1] + "|" + o.letters : null;
 }
 // Многочлен стандартного вида: подобные слагаемые должны быть уже приведены.
-function parsePoly(s) {
+function polyMap(s) {
   const terms = [];
   let depth = 0, start = 0;
   for (let i = 0; i < s.length; i++) {
@@ -356,7 +356,54 @@ function parsePoly(s) {
     if (!o || o.coef[0] === 0 || o.letters in acc) return null;
     acc[o.letters] = o.coef;
   }
+  return acc;
+}
+function parsePoly(s) {
+  const acc = polyMap(s);
+  if (!acc) return null;
   return "p:" + Object.keys(acc).sort().map(k => acc[k][0] + "/" + acc[k][1] + "|" + k).join(";");
+}
+// Разложение на множители: (a-5)(a+5), 3(a-5)(a+5), x(x-2)(x+2), (a-5)^2 ... Порядок множителей и
+// знаки внутри скобок не важны: каждый множитель приводится к старшему коэффициенту 1.
+function ratMul(a, b) { const n = a[0] * b[0], d = a[1] * b[1], g = gcd(n, d); return [n / g, d / g]; }
+function ratDiv(a, b) { let n = a[0] * b[1], d = a[1] * b[0]; if (d < 0) { n = -n; d = -d; } const g = gcd(n, d); return [n / g, d / g]; }
+function parseProduct(s) {
+  const factors = [];
+  let i = 0;
+  while (i < s.length) {
+    if (s[i] === "(") {
+      let depth = 0, j = i;
+      for (; j < s.length; j++) { if (s[j] === "(") depth++; else if (s[j] === ")") { depth--; if (depth === 0) break; } }
+      if (depth !== 0) return null;
+      const inner = polyMap(s.slice(i + 1, j));
+      if (!inner) return null;
+      let k = j + 1, power = 1;
+      if (s[k] === "^") { const m = s.slice(k + 1).match(/^\d+/); if (!m) return null; power = parseInt(m[0], 10); k += 1 + m[0].length; }
+      for (let t = 0; t < power; t++) factors.push(inner);
+      i = k;
+    } else {
+      let j = i;
+      while (j < s.length && s[j] !== "(") j++;
+      const run = s.slice(i, j);
+      if (/[+-]/.test(run.slice(1))) return null;
+      const o = run === "-" ? { "": [-1, 1] } : run === "+" ? { "": [1, 1] } : polyMap(run);
+      if (!o) return null;
+      factors.push(o);
+      i = j;
+    }
+  }
+  if (!factors.length) return null;
+  let coef = [1, 1];
+  const canons = [];
+  for (const acc of factors) {
+    const keys = Object.keys(acc).sort();
+    const lead = acc[keys[keys.length - 1]];
+    coef = ratMul(coef, lead);
+    if (keys.length === 1 && keys[0] === "") continue;
+    canons.push("p:" + keys.map(k => { const q = ratDiv(acc[k], lead); return q[0] + "/" + q[1] + "|" + k; }).join(";"));
+  }
+  canons.sort();
+  return "q:" + coef[0] + "/" + coef[1] + "|" + canons.join("#");
 }
 // Обыкновенные дроби: «3/4», «7/4» или смешанное «1 3/4»; запись должна быть несократимой.
 function parseFrac(raw) {
@@ -390,6 +437,7 @@ function candidates(raw) {
   if (mono) out.push(mono);
   const poly = parsePoly(s);
   if (poly) out.push(poly);
+  if (s.includes("(")) { const prod = parseProduct(s); if (prod) out.push(prod); }
   return out;
 }
 function isCorrect(taskNo, raw) {
